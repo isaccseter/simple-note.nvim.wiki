@@ -154,3 +154,162 @@ basename = "{{input}}"
 ```
 
 Existing `title`, `tags`, etc. are merged according to the table above.
+
+---
+
+模板是 vault 的 `Templates/` 下的 Markdown 文件。
+
+```markdown
++++
+type = "project"
+created = {{date}}
+tags = ["project"]
+basename = "{{title}}"
++++
+
+## Goal
+```
+
+- frontmatter 是 `+++` 包裹的 TOML。
+- 首行 `---` 的 YAML 会被拒绝。
+- 正文是普通 Markdown。
+
+## 变量
+
+| 变量 | 可用位置 | 含义 |
+| --- | --- | --- |
+| `{{date}}` | 全部 | 当前日期，使用 `date_format`。 |
+| `{{date:格式}}` | 全部 | 当前日期，自定义 token 格式。 |
+| `{{time}}` | 全部 | 当前时间，使用 `time_format`。 |
+| `{{time:格式}}` | 全部 | 当前时间，自定义 token 格式。 |
+| `{{timestamp}}` | 全部 | 当前时间，使用 `timestamp_format`；无参数。 |
+| `{{input}}` | **仅 `basename`**（`new`/`ntemplate`/`today`/`daily`） | 输入后缀/title 段。 |
+| `{{hinput}}` | **仅 `basename`** | `-input`；input 为空时为空。 |
+| `{{uinput}}` | **仅 `basename`** | `_input`；input 为空时为空。 |
+| `{{title}}` | 目标确定后 | 文件名主干。 |
+| `{{daily_date}}` | `today`/`daily` | 目标日期；其他命令原样保留。 |
+
+未知变量和无效形式原样保留为 `{{...}}`。
+
+**`{{input}}` / `{{hinput}}` / `{{uinput}}` 只在 `basename` 内渲染。** 出现在 frontmatter 或正文中时，保持字面文本。这是有意的：input 是文件名关注点，不是文档字段。
+
+## `basename`
+
+`basename` 是模板专用元数据：
+
+- 从生成笔记的 frontmatter 中删除。
+- 决定 `new`、`ntemplate`、`today`、`daily` 的文件名。
+- 用同样的变量渲染。
+- 清洗；最终名以 `.` 开头会被拒绝。
+- 省略时：
+  - `new` / `ntemplate` 用 title，或 `Untitle`
+  - 日记用目标日期
+
+当前文件的 `basename` 在 `:Snote template` 中保留；只有模板的 `basename` 是元数据。
+
+## Input
+
+- `:Snote today morning` → input `morning`
+- `:Snote daily 0 review` → input `review`
+- `:Snote new "Project/Idea"` → input `Idea`
+- `:Snote ntemplate project "New Project"` → input `New Project`
+
+`today`/`daily` 只取最后一段路径。
+
+这些值不会暴露给 frontmatter/正文变量，只影响 `basename`。
+
+## 套用模板
+
+`:Snote template <name>` 修改 vault 内的当前文件。
+
+### 当前文件没有 frontmatter
+
+- 模板有 `+++` 块：在顶部创建；可以为空。
+- 新块和原内容之间插入一个空行。
+- 模板没有块：不添加 frontmatter。
+
+### 当前文件已有 frontmatter
+
+对每个模板 key：
+
+| 情况 | 结果 |
+| --- | --- |
+| 当前缺少 | 在第一个 table header 之前添加。 |
+| 在 `substitute_key` 中 | 替换为模板值。 |
+| 任一侧是 boolean | 替换为模板值。 |
+| 两边都是数组 | 追加模板元素。 |
+| 当前数组、模板标量 | 追加标量。 |
+| 当前标量、模板数组 | 转数组，追加元素。 |
+| 两边都是标量 | 转数组，追加模板标量。 |
+| 当前值为复杂值 | 跳过。 |
+| 模板值为复杂值 | 跳过。 |
+
+复杂值包括：
+
+- 嵌套数组
+- 内联表
+- 多行字符串
+- 表头
+- 点号/引号 key
+
+重复 key：解析视图里最后一个生效。
+
+### 正文
+
+模板正文追加到合并后的文件：
+
+- 结果非空且末尾不是空行时，先补一个空行。
+- 空文件/只有 frontmatter 的文件同样处理。
+- 模板正文在变量渲染后原样追加。
+
+### 安全
+
+- 两边首行是 YAML 都会拒绝。
+- frontmatter 格式错误/未闭合时，在修改前中止。
+- 不会自动保存；检查后 `:write`。
+- `:Snote template` 只在 vault 内可用。
+
+## 示例
+
+### 日记
+
+```markdown
++++
+type = "daily"
+created = {{date}}
+basename = "{{daily_date}}{{hinput}}"
++++
+
+## What did I do today?
+```
+
+- `:Snote daily 0` → `Daily/2026-11-14.md`
+- `:Snote daily 0 review` → `Daily/2026-11-14-review.md`
+
+### 项目
+
+```markdown
++++
+type = "project"
+created = {{date}}
+status = "active"
+tags = ["project"]
+basename = "{{input}}"
++++
+
+## Next actions
+```
+
+```vim
+:Snote ntemplate project "Website redesign"
+```
+
+→ `Website redesign.md`（按需清洗）。
+
+### 对已有笔记套用
+
+```vim
+:Snote template meeting
+```
+
+已有 `title`、`tags` 等按上面的表合并。
